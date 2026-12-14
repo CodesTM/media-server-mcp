@@ -1,0 +1,714 @@
+"""Clients for the *Arr stack: Radarr, Sonarr, Prowlarr, and Bazarr."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import httpx
+
+from media_mcp.clients.base import BaseHTTPClient, ServiceAPIError, bytes_to_gb
+
+
+class RadarrClient(BaseHTTPClient):
+    """Radarr API v3 client (read + safe add/search only)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: float = 20.0,
+        verify_ssl: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            "radarr",
+            base_url,
+            headers={"X-Api-Key": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            transport=transport,
+        )
+
+    async def get_status(self) -> dict[str, Any]:
+        status = await self.get_json("/api/v3/system/status")
+        health = await self.get_json("/api/v3/health")
+        diskspace = await self.get_json("/api/v3/diskspace")
+        return {
+            "app": status.get("appName", "Radarr"),
+            "version": status.get("version"),
+            "start_time": status.get("startTime"),
+            "health_warnings": [
+                {
+                    "type": h.get("type"),
+                    "source": h.get("source"),
+                    "message": h.get("message"),
+                }
+                for h in (health if isinstance(health, list) else [])
+            ],
+            "diskspace": [
+                {
+                    "path": d.get("path"),
+                    "label": d.get("label"),
+                    "free_gb": bytes_to_gb(d.get("freeSpace")),
+                    "total_gb": bytes_to_gb(d.get("totalSpace")),
+                }
+                for d in (diskspace if isinstance(diskspace, list) else [])
+            ],
+        }
+
+    async def get_queue(self, page: int = 1, page_size: int = 25) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/v3/queue",
+            params={"page": page, "pageSize": page_size, "includeMovie": "true"},
+        )
+        records = []
+        for item in data.get("records", []):
+            movie = item.get("movie") or {}
+            records.append(
+                {
+                    "id": item.get("id"),
+                    "movie_id": item.get("movieId"),
+                    "movie_title": movie.get("title") or item.get("title"),
+                    "release_title": item.get("title"),
+                    "status": item.get("status"),
+                    "tracked_download_status": item.get("trackedDownloadStatus"),
+                    "tracked_download_state": item.get("trackedDownloadState"),
+                    "download_client": item.get("downloadClient"),
+                    "protocol": item.get("protocol"),
+                    "size_gb": bytes_to_gb(item.get("size")),
+                    "size_left_gb": bytes_to_gb(item.get("sizeleft")),
+                    "timeleft": item.get("timeleft"),
+                    "error_message": item.get("errorMessage"),
+                    "status_messages": [
+                        {
+                            "title": m.get("title"),
+                            "messages": m.get("messages", []),
+                        }
+                        for m in item.get("statusMessages", [])
+                    ],
+                }
+            )
+        return {
+            "total_records": data.get("totalRecords", len(records)),
+            "page": data.get("page", page),
+            "records": records,
+        }
+
+    async def search_movies(self, term: str, limit: int = 10) -> list[dict[str, Any]]:
+        results = await self.get_json("/api/v3/movie/lookup", params={"term": term})
+        items = results if isinstance(results, list) else []
+        return [
+            {
+                "title": m.get("title"),
+                "year": m.get("year"),
+                "tmdb_id": m.get("tmdbId"),
+                "imdb_id": m.get("imdbId"),
+                "status": m.get("status"),
+                "already_in_library": bool(m.get("id")),
+                "library_id": m.get("id"),
+                "overview": (m.get("overview") or "")[:240],
+            }
+            for m in items[:limit]
+        ]
+
+    async def get_profiles_and_roots(self) -> dict[str, Any]:
+        profiles = await self.get_json("/api/v3/qualityprofile")
+        roots = await self.get_json("/api/v3/rootfolder")
+        return {
+            "quality_profiles": [
+                {"id": p.get("id"), "name": p.get("name")}
+                for p in (profiles if isinstance(profiles, list) else [])
+            ],
+            "root_folders": [
+                {
+                    "id": r.get("id"),
+                    "path": r.get("path"),
+                    "accessible": r.get("accessible"),
+                    "free_gb": bytes_to_gb(r.get("freeSpace")),
+                }
+                for r in (roots if isinstance(roots, list) else [])
+            ],
+        }
+
+    async def list_library(
+        self,
+        *,
+        query: str | None = None,
+        monitored_only: bool = False,
+        missing_only: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        movies = await self.get_json("/api/v3/movie")
+        items = movies if isinstance(movies, list) else []
+        q = query.lower().strip() if query else None
+        filtered: list[dict[str, Any]] = []
+        for m in items:
+            if monitored_only and not m.get("monitored"):
+                continue
+            if missing_only and m.get("hasFile"):
+                continue
+            if q and q not in (m.get("title") or "").lower():
+                continue
+            filtered.append(
+                {
+                    "id": m.get("id"),
+                    "title": m.get("title"),
+                    "year": m.get("year"),
+                    "tmdb_id": m.get("tmdbId"),
+                    "monitored": m.get("monitored"),
+                    "has_file": m.get("hasFile"),
+                    "status": m.get("status"),
+                    "size_on_disk_gb": bytes_to_gb(m.get("sizeOnDisk")),
+                    "quality_profile_id": m.get("qualityProfileId"),
+                }
+            )
+        return {
+            "total_library_movies": len(items),
+            "matched_count": len(filtered),
+            "movies": filtered[:limit],
+        }
+
+    async def get_calendar(self, days: int = 14) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(days=days)
+        items = await self.get_json(
+            "/api/v3/calendar",
+            params={"start": now.strftime("%Y-%m-%d"), "end": end.strftime("%Y-%m-%d")},
+        )
+        return [
+            {
+                "id": m.get("id"),
+                "title": m.get("title"),
+                "year": m.get("year"),
+                "digital_release": m.get("digitalRelease"),
+                "physical_release": m.get("physicalRelease"),
+                "in_cinemas": m.get("inCinemas"),
+                "has_file": m.get("hasFile"),
+                "monitored": m.get("monitored"),
+            }
+            for m in (items if isinstance(items, list) else [])
+        ]
+
+    async def add_movie(
+        self,
+        *,
+        tmdb_id: int,
+        quality_profile_id: int,
+        root_folder_path: str,
+        monitored: bool = True,
+        search_for_movie: bool = True,
+    ) -> dict[str, Any]:
+        movie_meta = await self.get_json(
+            "/api/v3/movie/lookup/tmdb", params={"tmdbId": tmdb_id}
+        )
+        if not isinstance(movie_meta, dict) or not movie_meta.get("tmdbId"):
+            raise ServiceAPIError("radarr", f"TMDB ID {tmdb_id} not found.")
+        if movie_meta.get("id"):
+            return {
+                "status": "already_exists",
+                "id": movie_meta.get("id"),
+                "title": movie_meta.get("title"),
+                "year": movie_meta.get("year"),
+            }
+
+        payload = {
+            "title": movie_meta["title"],
+            "tmdbId": movie_meta["tmdbId"],
+            "titleSlug": movie_meta.get("titleSlug"),
+            "year": movie_meta.get("year"),
+            "images": movie_meta.get("images", []),
+            "qualityProfileId": quality_profile_id,
+            "rootFolderPath": root_folder_path,
+            "monitored": monitored,
+            "addOptions": {"searchForMovie": search_for_movie},
+        }
+        created = await self.post_json("/api/v3/movie", json_body=payload)
+        return {
+            "status": "added",
+            "id": created.get("id"),
+            "title": created.get("title"),
+            "year": created.get("year"),
+            "tmdb_id": created.get("tmdbId"),
+            "path": created.get("path"),
+            "search_triggered": search_for_movie,
+        }
+
+    async def trigger_movie_search(self, movie_ids: list[int]) -> dict[str, Any]:
+        res = await self.post_json(
+            "/api/v3/command",
+            json_body={"name": "MoviesSearch", "movieIds": movie_ids},
+        )
+        return {
+            "command_id": res.get("id"),
+            "name": res.get("name"),
+            "status": res.get("status"),
+            "movie_ids": movie_ids,
+        }
+
+
+class SonarrClient(BaseHTTPClient):
+    """Sonarr API v3 client (read + safe add/search only)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: float = 20.0,
+        verify_ssl: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            "sonarr",
+            base_url,
+            headers={"X-Api-Key": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            transport=transport,
+        )
+
+    async def get_status(self) -> dict[str, Any]:
+        status = await self.get_json("/api/v3/system/status")
+        health = await self.get_json("/api/v3/health")
+        diskspace = await self.get_json("/api/v3/diskspace")
+        return {
+            "app": status.get("appName", "Sonarr"),
+            "version": status.get("version"),
+            "start_time": status.get("startTime"),
+            "health_warnings": [
+                {
+                    "type": h.get("type"),
+                    "source": h.get("source"),
+                    "message": h.get("message"),
+                }
+                for h in (health if isinstance(health, list) else [])
+            ],
+            "diskspace": [
+                {
+                    "path": d.get("path"),
+                    "label": d.get("label"),
+                    "free_gb": bytes_to_gb(d.get("freeSpace")),
+                    "total_gb": bytes_to_gb(d.get("totalSpace")),
+                }
+                for d in (diskspace if isinstance(diskspace, list) else [])
+            ],
+        }
+
+    async def get_queue(self, page: int = 1, page_size: int = 25) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/v3/queue",
+            params={
+                "page": page,
+                "pageSize": page_size,
+                "includeSeries": "true",
+                "includeEpisode": "true",
+            },
+        )
+        records = []
+        for item in data.get("records", []):
+            series = item.get("series") or {}
+            episode = item.get("episode") or {}
+            ep_code = None
+            if episode.get("seasonNumber") is not None and episode.get("episodeNumber") is not None:
+                ep_code = f"S{episode['seasonNumber']:02d}E{episode['episodeNumber']:02d}"
+            records.append(
+                {
+                    "id": item.get("id"),
+                    "series_id": item.get("seriesId"),
+                    "series_title": series.get("title"),
+                    "episode": ep_code,
+                    "episode_title": episode.get("title"),
+                    "release_title": item.get("title"),
+                    "status": item.get("status"),
+                    "tracked_download_status": item.get("trackedDownloadStatus"),
+                    "tracked_download_state": item.get("trackedDownloadState"),
+                    "download_client": item.get("downloadClient"),
+                    "protocol": item.get("protocol"),
+                    "size_gb": bytes_to_gb(item.get("size")),
+                    "size_left_gb": bytes_to_gb(item.get("sizeleft")),
+                    "timeleft": item.get("timeleft"),
+                    "error_message": item.get("errorMessage"),
+                    "status_messages": [
+                        {
+                            "title": m.get("title"),
+                            "messages": m.get("messages", []),
+                        }
+                        for m in item.get("statusMessages", [])
+                    ],
+                }
+            )
+        return {
+            "total_records": data.get("totalRecords", len(records)),
+            "page": data.get("page", page),
+            "records": records,
+        }
+
+    async def search_series(self, term: str, limit: int = 10) -> list[dict[str, Any]]:
+        results = await self.get_json("/api/v3/series/lookup", params={"term": term})
+        items = results if isinstance(results, list) else []
+        return [
+            {
+                "title": s.get("title"),
+                "year": s.get("year"),
+                "tvdb_id": s.get("tvdbId"),
+                "imdb_id": s.get("imdbId"),
+                "status": s.get("status"),
+                "season_count": len(s.get("seasons", [])),
+                "already_in_library": bool(s.get("id")),
+                "library_id": s.get("id"),
+                "overview": (s.get("overview") or "")[:240],
+            }
+            for s in items[:limit]
+        ]
+
+    async def get_profiles_and_roots(self) -> dict[str, Any]:
+        profiles = await self.get_json("/api/v3/qualityprofile")
+        roots = await self.get_json("/api/v3/rootfolder")
+        return {
+            "quality_profiles": [
+                {"id": p.get("id"), "name": p.get("name")}
+                for p in (profiles if isinstance(profiles, list) else [])
+            ],
+            "root_folders": [
+                {
+                    "id": r.get("id"),
+                    "path": r.get("path"),
+                    "accessible": r.get("accessible"),
+                    "free_gb": bytes_to_gb(r.get("freeSpace")),
+                }
+                for r in (roots if isinstance(roots, list) else [])
+            ],
+        }
+
+    async def list_library(
+        self,
+        *,
+        query: str | None = None,
+        monitored_only: bool = False,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        series_list = await self.get_json("/api/v3/series")
+        items = series_list if isinstance(series_list, list) else []
+        q = query.lower().strip() if query else None
+        filtered: list[dict[str, Any]] = []
+        for s in items:
+            if monitored_only and not s.get("monitored"):
+                continue
+            if q and q not in (s.get("title") or "").lower():
+                continue
+            stats = s.get("statistics") or {}
+            filtered.append(
+                {
+                    "id": s.get("id"),
+                    "title": s.get("title"),
+                    "year": s.get("year"),
+                    "tvdb_id": s.get("tvdbId"),
+                    "monitored": s.get("monitored"),
+                    "status": s.get("status"),
+                    "episodes_on_disk": stats.get("episodeFileCount"),
+                    "total_episodes": stats.get("episodeCount"),
+                    "size_on_disk_gb": bytes_to_gb(stats.get("sizeOnDisk")),
+                    "quality_profile_id": s.get("qualityProfileId"),
+                }
+            )
+        return {
+            "total_library_series": len(items),
+            "matched_count": len(filtered),
+            "series": filtered[:limit],
+        }
+
+    async def get_calendar(self, days: int = 14) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(days=days)
+        items = await self.get_json(
+            "/api/v3/calendar",
+            params={
+                "start": now.strftime("%Y-%m-%d"),
+                "end": end.strftime("%Y-%m-%d"),
+                "includeSeries": "true",
+            },
+        )
+        return [
+            {
+                "series_title": (ep.get("series") or {}).get("title"),
+                "season": ep.get("seasonNumber"),
+                "episode": ep.get("episodeNumber"),
+                "episode_title": ep.get("title"),
+                "air_date_utc": ep.get("airDateUtc"),
+                "has_file": ep.get("hasFile"),
+                "monitored": ep.get("monitored"),
+            }
+            for ep in (items if isinstance(items, list) else [])
+        ]
+
+    async def get_wanted_missing(self, page: int = 1, page_size: int = 25) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/v3/wanted/missing",
+            params={"page": page, "pageSize": page_size, "includeSeries": "true"},
+        )
+        records = [
+            {
+                "series_id": ep.get("seriesId"),
+                "series_title": (ep.get("series") or {}).get("title"),
+                "season": ep.get("seasonNumber"),
+                "episode": ep.get("episodeNumber"),
+                "episode_title": ep.get("title"),
+                "air_date_utc": ep.get("airDateUtc"),
+            }
+            for ep in data.get("records", [])
+        ]
+        return {
+            "total_records": data.get("totalRecords", len(records)),
+            "page": data.get("page", page),
+            "records": records,
+        }
+
+    async def add_series(
+        self,
+        *,
+        tvdb_id: int,
+        quality_profile_id: int,
+        root_folder_path: str,
+        monitored: bool = True,
+        season_folder: bool = True,
+        search_for_missing: bool = True,
+    ) -> dict[str, Any]:
+        results = await self.get_json(
+            "/api/v3/series/lookup", params={"term": f"tvdb:{tvdb_id}"}
+        )
+        items = results if isinstance(results, list) else []
+        if not items:
+            raise ServiceAPIError("sonarr", f"TVDB ID {tvdb_id} not found.")
+        series_meta = items[0]
+        if series_meta.get("id"):
+            return {
+                "status": "already_exists",
+                "id": series_meta.get("id"),
+                "title": series_meta.get("title"),
+                "year": series_meta.get("year"),
+            }
+
+        payload = {
+            "title": series_meta["title"],
+            "tvdbId": series_meta["tvdbId"],
+            "titleSlug": series_meta.get("titleSlug"),
+            "images": series_meta.get("images", []),
+            "seasons": series_meta.get("seasons", []),
+            "qualityProfileId": quality_profile_id,
+            "rootFolderPath": root_folder_path,
+            "monitored": monitored,
+            "seasonFolder": season_folder,
+            "addOptions": {
+                "searchForMissingEpisodes": search_for_missing,
+                "searchForCutoffUnmetEpisodes": False,
+            },
+        }
+        created = await self.post_json("/api/v3/series", json_body=payload)
+        return {
+            "status": "added",
+            "id": created.get("id"),
+            "title": created.get("title"),
+            "year": created.get("year"),
+            "tvdb_id": created.get("tvdbId"),
+            "path": created.get("path"),
+            "search_triggered": search_for_missing,
+        }
+
+    async def trigger_series_search(self, series_id: int) -> dict[str, Any]:
+        res = await self.post_json(
+            "/api/v3/command",
+            json_body={"name": "SeriesSearch", "seriesId": series_id},
+        )
+        return {
+            "command_id": res.get("id"),
+            "name": res.get("name"),
+            "status": res.get("status"),
+            "series_id": series_id,
+        }
+
+
+class ProwlarrClient(BaseHTTPClient):
+    """Prowlarr API v1 client."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: float = 20.0,
+        verify_ssl: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            "prowlarr",
+            base_url,
+            headers={"X-Api-Key": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            transport=transport,
+        )
+
+    async def get_status(self) -> dict[str, Any]:
+        status = await self.get_json("/api/v1/system/status")
+        health = await self.get_json("/api/v1/health")
+        return {
+            "app": status.get("appName", "Prowlarr"),
+            "version": status.get("version"),
+            "start_time": status.get("startTime"),
+            "health_warnings": [
+                {
+                    "type": h.get("type"),
+                    "source": h.get("source"),
+                    "message": h.get("message"),
+                }
+                for h in (health if isinstance(health, list) else [])
+            ],
+        }
+
+    async def list_indexers(self) -> list[dict[str, Any]]:
+        indexers = await self.get_json("/api/v1/indexer")
+        statuses = await self.get_json("/api/v1/indexerstatus")
+        status_by_id = {
+            s.get("indexerId"): s for s in (statuses if isinstance(statuses, list) else [])
+        }
+        result: list[dict[str, Any]] = []
+        for idx in indexers if isinstance(indexers, list) else []:
+            st = status_by_id.get(idx.get("id"), {})
+            result.append(
+                {
+                    "id": idx.get("id"),
+                    "name": idx.get("name"),
+                    "protocol": idx.get("protocol"),
+                    "privacy": idx.get("privacy"),
+                    "enable": idx.get("enable"),
+                    "priority": idx.get("priority"),
+                    "disabled_till": st.get("disabledTill"),
+                    "most_recent_failure": st.get("mostRecentFailure"),
+                }
+            )
+        return result
+
+    async def search(self, query: str, limit: int = 25) -> list[dict[str, Any]]:
+        results = await self.get_json("/api/v1/search", params={"query": query})
+        items = results if isinstance(results, list) else []
+        return [
+            {
+                "title": r.get("title"),
+                "indexer": r.get("indexer"),
+                "size_gb": bytes_to_gb(r.get("size")),
+                "seeders": r.get("seeders"),
+                "leechers": r.get("leechers"),
+                "protocol": r.get("protocol"),
+                "publish_date": r.get("publishDate"),
+            }
+            for r in items[:limit]
+        ]
+
+    async def test_all_indexers(self) -> list[dict[str, Any]]:
+        res = await self.post_json("/api/v1/indexer/testall")
+        if isinstance(res, list):
+            return [
+                {
+                    "id": item.get("id"),
+                    "is_valid": item.get("isValid"),
+                    "validation_failures": item.get("validationFailures", []),
+                }
+                for item in res
+            ]
+        return [{"result": res}]
+
+
+class BazarrClient(BaseHTTPClient):
+    """Bazarr REST API client."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: float = 20.0,
+        verify_ssl: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            "bazarr",
+            base_url,
+            headers={"X-API-KEY": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            transport=transport,
+        )
+
+    async def get_status(self) -> dict[str, Any]:
+        status = await self.get_json("/api/system/status")
+        health = await self.get_json("/api/system/health")
+        providers = await self.get_json("/api/providers")
+        status_data = status.get("data", status) if isinstance(status, dict) else {}
+        health_data = health.get("data", health) if isinstance(health, dict) else health
+        provider_data = providers.get("data", providers) if isinstance(providers, dict) else providers
+        return {
+            "bazarr_version": status_data.get("bazarr_version"),
+            "sonarr_version": status_data.get("sonarr_version"),
+            "radarr_version": status_data.get("radarr_version"),
+            "health_issues": health_data if isinstance(health_data, list) else [],
+            "providers": [
+                {
+                    "name": p.get("name"),
+                    "status": p.get("status"),
+                    "retry": p.get("retry"),
+                }
+                for p in (provider_data if isinstance(provider_data, list) else [])
+            ],
+        }
+
+    async def get_wanted_movies(self, length: int = 25) -> dict[str, Any]:
+        data = await self.get_json("/api/movies/wanted", params={"start": 0, "length": length})
+        items = data.get("data", []) if isinstance(data, dict) else []
+        return {
+            "total": data.get("total", len(items)) if isinstance(data, dict) else len(items),
+            "movies": [
+                {
+                    "radarr_id": m.get("radarrId"),
+                    "title": m.get("title"),
+                    "missing_subtitles": m.get("missing_subtitles", []),
+                }
+                for m in items
+            ],
+        }
+
+    async def get_wanted_episodes(self, length: int = 25) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/episodes/wanted", params={"start": 0, "length": length}
+        )
+        items = data.get("data", []) if isinstance(data, dict) else []
+        return {
+            "total": data.get("total", len(items)) if isinstance(data, dict) else len(items),
+            "episodes": [
+                {
+                    "series_title": ep.get("seriesTitle"),
+                    "episode_number": ep.get("episode_number"),
+                    "episode_title": ep.get("episodeTitle"),
+                    "missing_subtitles": ep.get("missing_subtitles", []),
+                }
+                for ep in items
+            ],
+        }
+
+    async def list_tasks(self) -> list[dict[str, Any]]:
+        data = await self.get_json("/api/system/tasks")
+        items = data.get("data", []) if isinstance(data, dict) else []
+        return [
+            {
+                "job_id": t.get("job_id"),
+                "name": t.get("name"),
+                "next_run_in": t.get("next_run_in"),
+                "running": t.get("running"),
+            }
+            for t in items
+        ]
+
+    async def run_task(self, task_id: str) -> dict[str, Any]:
+        res = await self.post_json("/api/system/tasks", params={"taskid": task_id})
+        return {"task_id": task_id, "triggered": True, "response": res}

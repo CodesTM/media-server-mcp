@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "media-server-mcp"
+version = "0.1.0"
+description = "24/7 Streamable HTTP MCP server for managing Radarr, Sonarr, Prowlarr, Bazarr, qBittorrent, and Plex on OpenMediaVault."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.9.0,<2.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "pydantic-settings>=2.5.0,<3.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "starlette>=0.38.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "respx>=0.21.1",
+]
+
+[project.scripts]
+media-server-mcp = "media_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/media_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
