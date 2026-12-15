@@ -31,6 +31,10 @@ class Settings(BaseSettings):
         default=False,
         description="When true, blocks all write tools even though no delete tools exist.",
     )
+    allow_media_delete: bool = Field(
+        default=False,
+        description="Explicit opt-in enabling Radarr/Sonarr/qBittorrent delete tools (Immich stays 100% read-only).",
+    )
     http_verify_ssl: bool = Field(
         default=True,
         description="Verify TLS certificates when calling backend services.",

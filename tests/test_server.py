@@ -1,4 +1,4 @@
-"""Tests for MCP tool registration, safety policy, and READ_ONLY_MODE enforcement."""
+"""Tests for MCP tool registration, safety policy, ALLOW_MEDIA_DELETE, and READ_ONLY_MODE."""
 
 from __future__ import annotations
 
@@ -9,24 +9,32 @@ from media_mcp.server import ServiceRegistry, create_mcp_server
 
 
 @pytest.mark.asyncio
-async def test_no_destructive_tools_are_registered() -> None:
+async def test_immich_has_no_delete_tools_and_delete_is_opt_in() -> None:
     settings = Settings(mcp_auth_token="test-token")
     mcp = create_mcp_server(settings)
     tools = await mcp.list_tools()
     tool_names = [t.name for t in tools]
 
-    assert len(tool_names) >= 35
-    forbidden_substrings = ("delete", "remove", "destroy", "purge", "blocklist", "wipe")
+    assert len(tool_names) >= 55
     for name in tool_names:
-        for bad in forbidden_substrings:
-            assert bad not in name.lower(), f"Forbidden destructive tool found: {name}"
+        if name.startswith("immich_"):
+            assert "delete" not in name and "remove" not in name
+
+    # By default ALLOW_MEDIA_DELETE=False blocks all delete tools
+    registry = ServiceRegistry(settings)
+    with pytest.raises(PermissionError, match="ALLOW_MEDIA_DELETE=false"):
+        registry.require_delete("sonarr_delete_series")
 
 
-def test_read_only_mode_blocks_writes() -> None:
-    settings = Settings(mcp_auth_token="test-token", read_only_mode=True)
+def test_read_only_mode_blocks_writes_and_deletes() -> None:
+    settings = Settings(
+        mcp_auth_token="test-token", read_only_mode=True, allow_media_delete=True
+    )
     registry = ServiceRegistry(settings)
     with pytest.raises(PermissionError, match="READ_ONLY_MODE=true"):
         registry.require_write("radarr_add_movie")
+    with pytest.raises(PermissionError, match="READ_ONLY_MODE=true"):
+        registry.require_delete("radarr_delete_movie")
 
 
 @pytest.mark.asyncio

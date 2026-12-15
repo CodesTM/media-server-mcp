@@ -198,3 +198,44 @@ class QBittorrentClient(BaseHTTPClient):
             "alt_speed_limits_enabled": enabled,
             "changed": currently_enabled != enabled,
         }
+
+    async def delete_torrents(
+        self, hashes: list[str], *, delete_files: bool = True
+    ) -> dict[str, Any]:
+        clean_hashes = [h.strip() for h in hashes if h.strip()]
+        if not clean_hashes:
+            raise ValueError("hashes must not be empty.")
+        if any(h.lower() == "all" for h in clean_hashes):
+            raise ValueError("Deleting 'all' torrents is strictly forbidden.")
+        if len(clean_hashes) > 10:
+            raise ValueError("Maximum 10 torrents may be deleted in a single call.")
+
+        # Capture exact names & sizes before deletion for audit transparency
+        info_resp = await self._authed_request(
+            "GET", "/api/v2/torrents/info", params={"hashes": "|".join(clean_hashes)}
+        )
+        targets = info_resp.json() if info_resp.content else []
+        summary = [
+            {
+                "hash": t.get("hash"),
+                "name": t.get("name"),
+                "size_gb": bytes_to_gb(t.get("size")),
+                "ratio": round(float(t.get("ratio", 0.0)), 2),
+            }
+            for t in targets
+        ]
+        await self._authed_request(
+            "POST",
+            "/api/v2/torrents/delete",
+            data={
+                "hashes": "|".join(clean_hashes),
+                "deleteFiles": "true" if delete_files else "false",
+            },
+        )
+        return {
+            "deleted": True,
+            "delete_files": delete_files,
+            "deleted_count": len(clean_hashes),
+            "total_size_gb": round(sum(x["size_gb"] for x in summary), 2),
+            "torrents": summary,
+        }

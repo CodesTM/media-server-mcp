@@ -109,6 +109,14 @@ class ServiceRegistry:
                 f"Action '{action_name}' is blocked because READ_ONLY_MODE=true."
             )
 
+    def require_delete(self, action_name: str) -> None:
+        self.require_write(action_name)
+        if not self.settings.allow_media_delete:
+            raise PermissionError(
+                f"Action '{action_name}' is blocked because ALLOW_MEDIA_DELETE=false. "
+                "Set ALLOW_MEDIA_DELETE=true in .env to enable guarded media deletion."
+            )
+
     def require_radarr(self) -> RadarrClient:
         if self.radarr is None:
             raise ServiceNotConfiguredError(
@@ -319,6 +327,22 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
             raise ValueError("movie_ids must not be empty.")
         return await reg.require_radarr().trigger_movie_search(movie_ids=movie_ids)
 
+    @mcp.tool()
+    async def radarr_delete_movie(
+        movie_id: int,
+        confirm_title: str,
+        delete_files: bool = True,
+        add_import_exclusion: bool = False,
+    ) -> dict[str, Any]:
+        """Delete a movie from Radarr (and optionally its files). Requires ALLOW_MEDIA_DELETE=true and exact confirm_title match."""
+        reg.require_delete("radarr_delete_movie")
+        return await reg.require_radarr().delete_movie(
+            movie_id=movie_id,
+            confirm_title=confirm_title,
+            delete_files=delete_files,
+            add_import_exclusion=add_import_exclusion,
+        )
+
     # ==========================================================================
     # SONARR
     # ==========================================================================
@@ -389,6 +413,22 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         """Trigger a SeriesSearch command in Sonarr for an existing series ID."""
         reg.require_write("sonarr_trigger_search")
         return await reg.require_sonarr().trigger_series_search(series_id=series_id)
+
+    @mcp.tool()
+    async def sonarr_delete_series(
+        series_id: int,
+        confirm_title: str,
+        delete_files: bool = True,
+        add_import_list_exclusion: bool = False,
+    ) -> dict[str, Any]:
+        """Delete a TV series from Sonarr (and optionally its files). Requires ALLOW_MEDIA_DELETE=true and exact confirm_title match."""
+        reg.require_delete("sonarr_delete_series")
+        return await reg.require_sonarr().delete_series(
+            series_id=series_id,
+            confirm_title=confirm_title,
+            delete_files=delete_files,
+            add_import_list_exclusion=add_import_list_exclusion,
+        )
 
     # ==========================================================================
     # PROWLARR
@@ -522,6 +562,22 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         """Enable or disable qBittorrent's alternative (throttled) speed limits."""
         reg.require_write("qbit_set_alt_speed_mode")
         return await reg.require_qbit().set_alt_speed_mode(enabled=enabled)
+
+    @mcp.tool()
+    async def qbit_delete_torrents(
+        hashes: list[str],
+        confirm_count: int,
+        delete_files: bool = True,
+    ) -> dict[str, Any]:
+        """Delete specific torrent(s) (max 10, never 'all') from qBittorrent. Requires ALLOW_MEDIA_DELETE=true and confirm_count == len(hashes)."""
+        reg.require_delete("qbit_delete_torrents")
+        if len(hashes) != confirm_count:
+            raise ValueError(
+                f"confirm_count ({confirm_count}) must equal len(hashes) ({len(hashes)})."
+            )
+        return await reg.require_qbit().delete_torrents(
+            hashes=hashes, delete_files=delete_files
+        )
 
     # ==========================================================================
     # PLEX
@@ -714,6 +770,7 @@ def build_asgi_app(settings: Settings) -> ASGIApp:
             "status": "ok",
             "configured_services": settings.configured_services(),
             "read_only_mode": settings.read_only_mode,
+            "allow_media_delete": settings.allow_media_delete,
         },
     )
 

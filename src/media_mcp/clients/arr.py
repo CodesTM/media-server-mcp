@@ -247,6 +247,37 @@ class RadarrClient(BaseHTTPClient):
             "movie_ids": movie_ids,
         }
 
+    async def delete_movie(
+        self,
+        *,
+        movie_id: int,
+        confirm_title: str,
+        delete_files: bool = True,
+        add_import_exclusion: bool = False,
+    ) -> dict[str, Any]:
+        movie = await self.get_json(f"/api/v3/movie/{movie_id}")
+        actual_title = str(movie.get("title") or "")
+        if actual_title.strip().lower() != confirm_title.strip().lower():
+            raise ValueError(
+                f"Title confirmation mismatch for Radarr ID {movie_id}: "
+                f"expected '{actual_title}', got '{confirm_title}'."
+            )
+        size_gb = bytes_to_gb(movie.get("sizeOnDisk"))
+        await self.delete_json(
+            f"/api/v3/movie/{movie_id}",
+            params={
+                "deleteFiles": str(delete_files).lower(),
+                "addImportExclusion": str(add_import_exclusion).lower(),
+            },
+        )
+        return {
+            "deleted": True,
+            "movie_id": movie_id,
+            "title": actual_title,
+            "delete_files": delete_files,
+            "freed_estimate_gb": size_gb if delete_files else 0.0,
+        }
+
 
 class SonarrClient(BaseHTTPClient):
     """Sonarr API v3 client (read + safe add/search only)."""
@@ -526,6 +557,38 @@ class SonarrClient(BaseHTTPClient):
             "name": res.get("name"),
             "status": res.get("status"),
             "series_id": series_id,
+        }
+
+    async def delete_series(
+        self,
+        *,
+        series_id: int,
+        confirm_title: str,
+        delete_files: bool = True,
+        add_import_list_exclusion: bool = False,
+    ) -> dict[str, Any]:
+        series = await self.get_json(f"/api/v3/series/{series_id}")
+        actual_title = str(series.get("title") or "")
+        if actual_title.strip().lower() != confirm_title.strip().lower():
+            raise ValueError(
+                f"Title confirmation mismatch for Sonarr ID {series_id}: "
+                f"expected '{actual_title}', got '{confirm_title}'."
+            )
+        stats = series.get("statistics") or {}
+        size_gb = bytes_to_gb(stats.get("sizeOnDisk"))
+        await self.delete_json(
+            f"/api/v3/series/{series_id}",
+            params={
+                "deleteFiles": str(delete_files).lower(),
+                "addImportListExclusion": str(add_import_list_exclusion).lower(),
+            },
+        )
+        return {
+            "deleted": True,
+            "series_id": series_id,
+            "title": actual_title,
+            "delete_files": delete_files,
+            "freed_estimate_gb": size_gb if delete_files else 0.0,
         }
 
 

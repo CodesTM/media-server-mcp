@@ -83,8 +83,10 @@ class BaseHTTPClient:
         json_body: Any = None,
         data: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        allow_delete: bool = False,
     ) -> httpx.Response:
-        if method.upper() not in ("GET", "POST"):
+        allowed = ("GET", "POST", "DELETE") if allow_delete else ("GET", "POST")
+        if method.upper() not in allowed:
             raise ServiceAPIError(
                 self.service_name,
                 f"HTTP method {method!r} is disabled by safety policy.",
@@ -163,3 +165,17 @@ class BaseHTTPClient:
     ) -> str:
         response = await self.request("GET", path, params=params)
         return response.text.strip()
+
+    async def delete_json(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        response = await self.request("DELETE", path, params=params, allow_delete=True)
+        if not response.content:
+            return {"ok": True, "status_code": response.status_code}
+        try:
+            return response.json()
+        except ValueError:
+            return {"ok": True, "status_code": response.status_code}
