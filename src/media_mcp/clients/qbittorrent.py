@@ -26,7 +26,10 @@ class QBittorrentClient(BaseHTTPClient):
         super().__init__(
             "qbittorrent",
             base_url,
-            headers={"Referer": base_url.rstrip("/")},
+            headers={
+                "Referer": base_url.rstrip("/"),
+                "Origin": base_url.rstrip("/"),
+            },
             timeout=timeout,
             verify_ssl=verify_ssl,
             transport=transport,
@@ -45,7 +48,9 @@ class QBittorrentClient(BaseHTTPClient):
             "/api/v2/auth/login",
             data={"username": self._username, "password": self._password},
         )
-        if resp.text.strip().lower() != "ok.":
+        body_text = resp.text.strip().lower()
+        # qBittorrent <=5.1 returns 200 "Ok.", whereas 5.2+ returns 204 No Content on success.
+        if resp.status_code != 204 and body_text != "ok.":
             raise ServiceAPIError(
                 "qbittorrent",
                 "Authentication rejected by qBittorrent WebUI (check QBIT_USERNAME / QBIT_PASSWORD).",

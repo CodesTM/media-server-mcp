@@ -69,6 +69,29 @@ async def test_radarr_status_and_queue() -> None:
 
 
 @pytest.mark.asyncio
+async def test_qbit_v52_204_login_and_stop() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            assert request.headers.get("Origin") == "http://qbit.local"
+            return httpx.Response(204)
+        if request.url.path == "/api/v2/torrents/stop":
+            return httpx.Response(200, text="")
+        return httpx.Response(404)
+
+    client = QBittorrentClient(
+        "http://qbit.local",
+        "admin",
+        "pass",
+        transport=httpx.MockTransport(handler),
+    )
+    res = await client.pause_torrents(["xyz789"])
+    await client.aclose()
+
+    assert res["ok"] is True
+    assert res["endpoint"] == "/api/v2/torrents/stop"
+
+
+@pytest.mark.asyncio
 async def test_qbit_v5_stop_and_v4_pause_fallback() -> None:
     calls: list[str] = []
 
