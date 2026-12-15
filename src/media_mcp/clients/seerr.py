@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -139,7 +140,8 @@ class SeerrClient(BaseHTTPClient):
         }
 
     async def search(self, query: str, page: int = 1, limit: int = 10) -> list[dict[str, Any]]:
-        data = await self.get_json("/api/v1/search", params={"query": query, "page": page})
+        encoded_query = quote(query.strip(), safe="")
+        data = await self.get_json(f"/api/v1/search?query={encoded_query}&page={int(page)}")
         items = data.get("results", [])
         out: list[dict[str, Any]] = []
         for item in items[:limit]:
