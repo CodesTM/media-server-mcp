@@ -445,9 +445,41 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_prowlarr().list_indexers()
 
     @mcp.tool()
-    async def prowlarr_search(query: str, limit: int = 25) -> list[dict[str, Any]]:
-        """Run a read-only search across configured Prowlarr indexers."""
-        return await reg.require_prowlarr().search(query=query, limit=limit)
+    async def prowlarr_search(
+        query: str,
+        limit: int = 25,
+        categories: list[int] | None = None,
+        multi_season_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Run a read-only search across configured Prowlarr indexers (supports categories=[5000] for TV and multi_season_only=True)."""
+        return await reg.require_prowlarr().search(
+            query=query,
+            limit=limit,
+            categories=categories,
+            multi_season_only=multi_season_only,
+        )
+
+    @mcp.tool()
+    async def prowlarr_grab_to_qbit(
+        indexer_id: int,
+        guid: str,
+        title: str,
+        category: str = "tv",
+        sequential: bool = True,
+    ) -> dict[str, Any]:
+        """Download a Prowlarr release .torrent via Prowlarr proxy and send directly to qBittorrent (e.g. for S01-S04 multi-season packs)."""
+        reg.require_write("prowlarr_grab_to_qbit")
+        torrent_bytes = await reg.require_prowlarr().download_torrent_bytes(
+            indexer_id=indexer_id, guid=guid
+        )
+        res = await reg.require_qbit().add_torrent_bytes(
+            torrent_bytes,
+            filename=f"{title}.torrent",
+            category=category,
+            sequential=sequential,
+            first_last_piece=sequential,
+        )
+        return {"title": title, **res}
 
     @mcp.tool()
     async def prowlarr_test_all_indexers() -> list[dict[str, Any]]:

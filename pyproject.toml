@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "media-server-mcp"
-version = "0.4.1"
+version = "0.5.0"
 description = "24/7 Streamable HTTP MCP server for managing Radarr, Sonarr, Prowlarr, Bazarr, qBittorrent, and Plex on OpenMediaVault."
 readme = "README.md"
 requires-python = ">=3.11"

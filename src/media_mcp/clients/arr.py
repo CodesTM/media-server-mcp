@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from media_mcp.clients.base import BaseHTTPClient, ServiceAPIError, bytes_to_gb
+
+MULTI_SEASON_RE = re.compile(
+    r"(?i)(?:"
+    r"\bs0?\d{1,2}\s*[-–]\s*s?0?\d{1,2}\b|"
+    r"\bseasons?\s*\d{1,2}\s*[-–]\s*\d{1,2}\b|"
+    r"\b\d{1,2}\s*[-–]\s*\d{1,2}\.?\s*(?:évad|evad)\b|"
+    r"\bcomplete(?:\s+series|\s+pack)?\b|"
+    r"\bteljes\s+sorozat\b"
+    r")"
+)
 
 
 class RadarrClient(BaseHTTPClient):
@@ -612,6 +624,8 @@ class ProwlarrClient(BaseHTTPClient):
             verify_ssl=verify_ssl,
             transport=transport,
         )
+        # Short-lived server-side map from "{indexer_id}:{guid}" -> downloadUrl (never exposes passkeys)
+        self._download_cache: dict[str, str] = {}
 
     async def get_status(self) -> dict[str, Any]:
         status = await self.get_json("/api/v1/system/status")
@@ -653,21 +667,80 @@ class ProwlarrClient(BaseHTTPClient):
             )
         return result
 
-    async def search(self, query: str, limit: int = 25) -> list[dict[str, Any]]:
-        results = await self.get_json("/api/v1/search", params={"query": query})
+    async def search(
+        self,
+        query: str,
+        limit: int = 25,
+        categories: list[int] | None = None,
+        multi_season_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"query": query}
+        if categories:
+            params["categories"] = categories
+        results = await self.get_json("/api/v1/search", params=params)
         items = results if isinstance(results, list) else []
-        return [
-            {
-                "title": r.get("title"),
-                "indexer": r.get("indexer"),
-                "size_gb": bytes_to_gb(r.get("size")),
-                "seeders": r.get("seeders"),
-                "leechers": r.get("leechers"),
-                "protocol": r.get("protocol"),
-                "publish_date": r.get("publishDate"),
-            }
-            for r in items[:limit]
-        ]
+
+        # Keep cache bounded
+        if len(self._download_cache) > 500:
+            for k in list(self._download_cache.keys())[:250]:
+                self._download_cache.pop(k, None)
+
+        out: list[dict[str, Any]] = []
+        for r in items:
+            title = str(r.get("title") or "")
+            is_multi = bool(MULTI_SEASON_RE.search(title))
+            seeders = int(r.get("seeders") or 0)
+            if multi_season_only and (not is_multi or seeders < 1):
+                continue
+            indexer_id = r.get("indexerId")
+            guid = str(r.get("guid") or "")
+            dl_url = str(r.get("downloadUrl") or r.get("magnetUrl") or "")
+            if indexer_id is not None and guid and dl_url:
+                self._download_cache[f"{indexer_id}:{guid}"] = dl_url
+            out.append(
+                {
+                    "title": title,
+                    "indexer": r.get("indexer"),
+                    "indexer_id": indexer_id,
+                    "guid": guid,
+                    "size_gb": bytes_to_gb(r.get("size")),
+                    "seeders": seeders,
+                    "leechers": int(r.get("leechers") or 0),
+                    "protocol": r.get("protocol"),
+                    "is_multi_season": is_multi,
+                    "publish_date": r.get("publishDate"),
+                }
+            )
+        if multi_season_only:
+            out.sort(key=lambda x: (x["seeders"], -x["size_gb"]), reverse=True)
+        return out[:limit]
+
+    async def download_torrent_bytes(self, indexer_id: int, guid: str) -> bytes:
+        """Fetch raw .torrent bytes strictly through Prowlarr's local proxy endpoint (SSRF-safe)."""
+        cache_key = f"{int(indexer_id)}:{guid}"
+        dl_url = self._download_cache.get(cache_key)
+        if not dl_url:
+            raise ServiceAPIError(
+                "prowlarr",
+                "Release download link expired from cache. Run prowlarr_search again first.",
+                status_code=404,
+            )
+        if dl_url.lower().startswith("magnet:"):
+            raise ServiceAPIError(
+                "prowlarr",
+                "Only .torrent files via Prowlarr proxy are supported for multi-season pack grab.",
+                status_code=400,
+            )
+        parts = urlsplit(dl_url)
+        # Rewrite host to Prowlarr's configured base_url so requests NEVER leave the Prowlarr proxy
+        rel_target = parts.path + (f"?{parts.query}" if parts.query else "")
+        if not rel_target.startswith("/"):
+            raise ServiceAPIError("prowlarr", "Invalid Prowlarr download URL.", status_code=400)
+        resp = await self._client.get(rel_target, headers={"Accept": "application/x-bittorrent, */*"})
+        self._raise_for_response(resp, parts.path)
+        if not resp.content:
+            raise ServiceAPIError("prowlarr", "Prowlarr returned an empty .torrent response.", status_code=502)
+        return resp.content
 
     async def test_all_indexers(self) -> list[dict[str, Any]]:
         res = await self.post_json("/api/v1/indexer/testall")

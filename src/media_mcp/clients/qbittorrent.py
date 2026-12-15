@@ -239,3 +239,47 @@ class QBittorrentClient(BaseHTTPClient):
             "total_size_gb": round(sum(x["size_gb"] for x in summary), 2),
             "torrents": summary,
         }
+
+    async def add_torrent_bytes(
+        self,
+        torrent_bytes: bytes,
+        *,
+        filename: str = "release.torrent",
+        category: str = "tv",
+        sequential: bool = True,
+        first_last_piece: bool = True,
+    ) -> dict[str, Any]:
+        """Upload raw .torrent file bytes directly to qBittorrent with category & sequential options."""
+        if not self._logged_in:
+            await self._login()
+
+        safe_name = "".join(ch if ch.isalnum() or ch in ".-_" else "_" for ch in filename)[:120]
+        if not safe_name.endswith(".torrent"):
+            safe_name += ".torrent"
+
+        form_data = {
+            "category": category.strip(),
+            "sequentialDownload": "true" if sequential else "false",
+            "firstLastPiecePrio": "true" if first_last_piece else "false",
+        }
+        files = {"torrents": (safe_name, torrent_bytes, "application/x-bittorrent")}
+
+        resp = await self._client.post("/api/v2/torrents/add", data=form_data, files=files)
+        if resp.status_code == 403 and (self._username or self._password):
+            self._logged_in = False
+            await self._login()
+            resp = await self._client.post("/api/v2/torrents/add", data=form_data, files=files)
+        self._raise_for_response(resp, "/api/v2/torrents/add")
+        if resp.text.strip().lower() == "fails.":
+            raise ServiceAPIError(
+                "qbittorrent",
+                "qBittorrent rejected the .torrent file (Fails.).",
+                status_code=400,
+            )
+        return {
+            "added": True,
+            "filename": safe_name,
+            "category": category.strip(),
+            "sequential": sequential,
+            "first_last_piece": first_last_piece,
+        }
