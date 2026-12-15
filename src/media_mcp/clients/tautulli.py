@@ -86,6 +86,7 @@ class TautulliClient(BaseHTTPClient):
                     "user": item.get("friendly_name") or item.get("user"),
                     "player": item.get("player"),
                     "platform": item.get("platform"),
+                    "ip_address": item.get("ip_address"),
                     "percent_complete": item.get("percent_complete"),
                     "watched_status": item.get("watched_status"),
                     "transcode_decision": item.get("transcode_decision"),
