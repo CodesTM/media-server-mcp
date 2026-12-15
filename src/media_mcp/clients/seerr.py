@@ -165,6 +165,58 @@ class SeerrClient(BaseHTTPClient):
             "status": REQUEST_STATUS_MAP.get(res.get("status"), "approved"),
         }
 
+    async def get_tv_details(self, tmdb_id: int) -> dict[str, Any]:
+        """Fetch TV show metadata, seasons list, and per-season library availability from Seerr."""
+        data = await self.get_json(f"/api/v1/tv/{tmdb_id}")
+        media_info = data.get("mediaInfo") or {}
+        season_status_by_num = {
+            int(s.get("seasonNumber")): MEDIA_STATUS_MAP.get(s.get("status"), "unknown")
+            for s in (media_info.get("seasons") or [])
+            if s.get("seasonNumber") is not None
+        }
+        seasons = []
+        for s in data.get("seasons") or []:
+            snum = s.get("seasonNumber")
+            if snum is None or int(snum) == 0:
+                continue  # Skip Season 0 (Specials) by default
+            seasons.append(
+                {
+                    "season_number": int(snum),
+                    "name": s.get("name") or f"Season {snum}",
+                    "episode_count": s.get("episodeCount", 0),
+                    "air_date": s.get("airDate"),
+                    "library_status": season_status_by_num.get(int(snum), "not_in_library"),
+                }
+            )
+        return {
+            "tmdb_id": data.get("id", tmdb_id),
+            "title": data.get("name") or data.get("originalName"),
+            "first_air_date": data.get("firstAirDate"),
+            "number_of_seasons": data.get("numberOfSeasons", len(seasons)),
+            "library_status": MEDIA_STATUS_MAP.get(
+                media_info.get("status"), "not_in_library"
+            ),
+            "seasons": seasons,
+        }
+
+    async def get_arr_servers(self, media_type: str) -> list[dict[str, Any]]:
+        """List Radarr or Sonarr server configs registered inside Seerr."""
+        mtype = media_type.strip().lower()
+        endpoint = "/api/v1/settings/radarr" if mtype == "movie" else "/api/v1/settings/sonarr"
+        data = await self.get_json(endpoint)
+        items = data if isinstance(data, list) else []
+        return [
+            {
+                "server_id": item.get("id"),
+                "name": item.get("name"),
+                "is_4k": bool(item.get("is4k", False)),
+                "is_default": bool(item.get("isDefault", False)),
+                "active_profile_id": item.get("activeProfileId"),
+                "active_directory": item.get("activeDirectory"),
+            }
+            for item in items
+        ]
+
     async def create_request(
         self,
         *,
@@ -172,6 +224,9 @@ class SeerrClient(BaseHTTPClient):
         media_id: int,
         is_4k: bool = False,
         seasons: list[int] | str | None = None,
+        profile_id: int | None = None,
+        server_id: int | None = None,
+        root_folder: str | None = None,
     ) -> dict[str, Any]:
         mtype = media_type.strip().lower()
         if mtype not in ("movie", "tv"):
@@ -183,6 +238,12 @@ class SeerrClient(BaseHTTPClient):
         }
         if mtype == "tv":
             payload["seasons"] = seasons if seasons is not None else "all"
+        if profile_id is not None:
+            payload["profileId"] = profile_id
+        if server_id is not None:
+            payload["serverId"] = server_id
+        if root_folder:
+            payload["rootFolder"] = root_folder
         res = await self.post_json("/api/v1/request", json_body=payload)
         return {
             "request_id": res.get("id"),
@@ -190,4 +251,6 @@ class SeerrClient(BaseHTTPClient):
             "tmdb_id": media_id,
             "status": REQUEST_STATUS_MAP.get(res.get("status"), res.get("status")),
             "is_4k": res.get("is4k", is_4k),
+            "profile_id": profile_id,
+            "seasons": payload.get("seasons"),
         }

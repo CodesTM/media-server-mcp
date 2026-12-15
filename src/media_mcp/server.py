@@ -593,16 +593,35 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_seerr().approve_request(request_id=request_id)
 
     @mcp.tool()
+    async def seerr_tv_details(tmdb_id: int) -> dict[str, Any]:
+        """Get TV show seasons list and per-season availability in Seerr for a given TMDB ID."""
+        return await reg.require_seerr().get_tv_details(tmdb_id=tmdb_id)
+
+    @mcp.tool()
+    async def seerr_arr_servers(media_type: str = "movie") -> list[dict[str, Any]]:
+        """List Radarr ('movie') or Sonarr ('tv') servers configured in Seerr (server_id, active_directory, is_4k)."""
+        return await reg.require_seerr().get_arr_servers(media_type=media_type)
+
+    @mcp.tool()
     async def seerr_create_request(
         media_type: str,
         media_id: int,
         is_4k: bool = False,
         seasons: list[int] | str | None = None,
+        profile_id: int | None = None,
+        server_id: int | None = None,
+        root_folder: str | None = None,
     ) -> dict[str, Any]:
-        """Submit a new movie or TV request in Seerr (media_type: 'movie' or 'tv', media_id: TMDB ID)."""
+        """Submit a new movie or TV request in Seerr with optional seasons list and Radarr/Sonarr quality profile_id."""
         reg.require_write("seerr_create_request")
         return await reg.require_seerr().create_request(
-            media_type=media_type, media_id=media_id, is_4k=is_4k, seasons=seasons
+            media_type=media_type,
+            media_id=media_id,
+            is_4k=is_4k,
+            seasons=seasons,
+            profile_id=profile_id,
+            server_id=server_id,
+            root_folder=root_folder,
         )
 
     # ==========================================================================
