@@ -256,3 +256,12 @@ class SeerrClient(BaseHTTPClient):
             "profile_id": profile_id,
             "seasons": payload.get("seasons"),
         }
+
+    async def trigger_plex_sync(self) -> dict[str, Any]:
+        """Trigger Seerr's full Plex library sync job so existing Plex movies/shows are marked available."""
+        res = await self.post_json("/api/v1/settings/jobs/plex-full-scan/run", json_body={})
+        return {
+            "triggered": True,
+            "job": "plex-full-scan",
+            "running": res.get("running") if isinstance(res, dict) else True,
+        }

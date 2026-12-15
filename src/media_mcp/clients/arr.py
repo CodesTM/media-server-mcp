@@ -259,6 +259,15 @@ class RadarrClient(BaseHTTPClient):
             "movie_ids": movie_ids,
         }
 
+    async def rescan_all(self) -> dict[str, Any]:
+        """Trigger a full RefreshMovie disk rescan across all movies in Radarr."""
+        res = await self.post_json("/api/v3/command", json_body={"name": "RefreshMovie"})
+        return {
+            "command_id": res.get("id"),
+            "name": res.get("name"),
+            "status": res.get("status"),
+        }
+
     async def delete_movie(
         self,
         *,
@@ -569,6 +578,15 @@ class SonarrClient(BaseHTTPClient):
             "name": res.get("name"),
             "status": res.get("status"),
             "series_id": series_id,
+        }
+
+    async def rescan_all(self) -> dict[str, Any]:
+        """Trigger a full RefreshSeries disk rescan across all series in Sonarr."""
+        res = await self.post_json("/api/v3/command", json_body={"name": "RefreshSeries"})
+        return {
+            "command_id": res.get("id"),
+            "name": res.get("name"),
+            "status": res.get("status"),
         }
 
     async def delete_series(

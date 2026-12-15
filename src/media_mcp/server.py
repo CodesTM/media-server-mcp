@@ -328,6 +328,12 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_radarr().trigger_movie_search(movie_ids=movie_ids)
 
     @mcp.tool()
+    async def radarr_rescan_all() -> dict[str, Any]:
+        """Force Radarr to rescan all movies on disk (RefreshMovie)."""
+        reg.require_write("radarr_rescan_all")
+        return await reg.require_radarr().rescan_all()
+
+    @mcp.tool()
     async def radarr_delete_movie(
         movie_id: int,
         confirm_title: str,
@@ -413,6 +419,12 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         """Trigger a SeriesSearch command in Sonarr for an existing series ID."""
         reg.require_write("sonarr_trigger_search")
         return await reg.require_sonarr().trigger_series_search(series_id=series_id)
+
+    @mcp.tool()
+    async def sonarr_rescan_all() -> dict[str, Any]:
+        """Force Sonarr to rescan all series on disk (RefreshSeries)."""
+        reg.require_write("sonarr_rescan_all")
+        return await reg.require_sonarr().rescan_all()
 
     @mcp.tool()
     async def sonarr_delete_series(
@@ -711,6 +723,12 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
             server_id=server_id,
             root_folder=root_folder,
         )
+
+    @mcp.tool()
+    async def seerr_sync_plex() -> dict[str, Any]:
+        """Force Seerr to run a full Plex library sync so all existing Plex movies/shows show as available."""
+        reg.require_write("seerr_sync_plex")
+        return await reg.require_seerr().trigger_plex_sync()
 
     # ==========================================================================
     # TAUTULLI (Read-only Plex analytics & watch history)
