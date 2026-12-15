@@ -2,14 +2,17 @@
 
 24/7-ben elérhető **Streamable HTTP** alapú Model Context Protocol (MCP) szerver az OpenMediaVault media szerveredhez — **a meglévő konténereid és az OMV rendszered érintése nélkül**.
 
-## Támogatott szolgáltatások (v1)
+## Támogatott szolgáltatások (v0.2)
 
 * **Radarr** — státusz, lemezhely, queue & import hibák, keresés, könyvtár, naptár, új film hozzáadása, keresés indítása
 * **Sonarr** — státusz, lemezhely, queue & import hibák, keresés, könyvtár, naptár, hiányzó részek, új sorozat hozzáadása, keresés indítása
 * **Prowlarr** — státusz, indexerek állapota és hibái, keresés, indexerek tesztelése
 * **Bazarr** — státusz, felirat-szolgáltatók állapota, hiányzó film/sorozat feliratok, háttérfeladatok listázása és futtatása
-* **qBittorrent (v4 & v5 kompatibilis)** — státusz, sebességek, torrent lista/szűrés, tracker hibák, pause/resume, reannounce, alternatív sebességkorlát ki/be
+* **qBittorrent (v4 & v5.3+ kompatibilis)** — státusz, sebességek, torrent lista/szűrés, tracker hibák, pause/resume, reannounce, alternatív sebességkorlát ki/be
 * **Plex** — szerver státusz, aktív streamek (Direct Play vs. Transcode + HW gyorsítás ellenőrzése!), könyvtárak, újonnan hozzáadottak, keresés, könyvtár frissítés (scan)
+* **Seerr (Seerr / Jellyseerr / Overseerr)** — státusz, média-kérések, hibajelentések (issues), keresés, kérések jóváhagyása és új kérés beküldése
+* **Tautulli (100% read-only)** — aktív sávszélesség, lejátszási előzmények, toplisták, könyvtárak és tárhely/nézettség lista (`tautulli_library_media_info` a nagy, rég nem nézett filmek megtalálásához)
+* **Immich (100% read-only)** — verzió & új kiadás ellenőrzés, tárhely-statisztikák, fotó/videó darabszámok, háttér-job queue-k (ML, thumbnail, transcode), albumok listázása
 
 ## Biztonsági modell
 
@@ -48,6 +51,9 @@ A kiírt tokent másold be a `.env` fájlba a `MCP_AUTH_TOKEN=` sorhoz, majd add
 * **Radarr / Sonarr / Prowlarr / Bazarr:** `Settings -> General -> Security -> API Key`
 * **qBittorrent:** a WebUI felhasználóneved és jelszavad (ha LAN subnet bypass van bekapcsolva, üresen is hagyható)
 * **Plex:** Plex Web-ben bármelyik filmnél `... -> Get Info -> View XML` -> a megnyíló URL végén az `X-Plex-Token=...` érték
+* **Seerr:** `Settings -> General -> API Key`
+* **Tautulli:** `Settings -> Web Interface -> API -> API Key`
+* **Immich:** `Account Settings -> API Keys -> New API Key` *(admin kulcs ajánlott a statisztikákhoz és jobokhoz)*
 
 ### 3. Indítás Docker Compose-szal (vagy OMV Compose pluginból)
 

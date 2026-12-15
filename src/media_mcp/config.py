@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     plex_url: str = Field(default="")
     plex_token: str = Field(default="")
 
+    # Seerr (Seerr / Jellyseerr / Overseerr)
+    seerr_url: str = Field(default="")
+    seerr_api_key: str = Field(default="")
+
+    # Tautulli
+    tautulli_url: str = Field(default="")
+    tautulli_api_key: str = Field(default="")
+
+    # Immich
+    immich_url: str = Field(default="")
+    immich_api_key: str = Field(default="")
+
     @property
     def radarr_enabled(self) -> bool:
         return bool(self.radarr_url.strip() and self.radarr_api_key.strip())
@@ -95,6 +107,18 @@ class Settings(BaseSettings):
     def plex_enabled(self) -> bool:
         return bool(self.plex_url.strip() and self.plex_token.strip())
 
+    @property
+    def seerr_enabled(self) -> bool:
+        return bool(self.seerr_url.strip() and self.seerr_api_key.strip())
+
+    @property
+    def tautulli_enabled(self) -> bool:
+        return bool(self.tautulli_url.strip() and self.tautulli_api_key.strip())
+
+    @property
+    def immich_enabled(self) -> bool:
+        return bool(self.immich_url.strip() and self.immich_api_key.strip())
+
     def configured_services(self) -> list[str]:
         """Return list of configured service names (without leaking secrets)."""
         services: list[str] = []
@@ -110,6 +134,12 @@ class Settings(BaseSettings):
             services.append("qbittorrent")
         if self.plex_enabled:
             services.append("plex")
+        if self.seerr_enabled:
+            services.append("seerr")
+        if self.tautulli_enabled:
+            services.append("tautulli")
+        if self.immich_enabled:
+            services.append("immich")
         return services
 
     def allowed_hosts_list(self) -> list[str]:

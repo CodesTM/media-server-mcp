@@ -1,0 +1,193 @@
+"""Seerr / Jellyseerr / Overseerr API v1 client (read + safe request/approve only)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from media_mcp.clients.base import BaseHTTPClient
+
+REQUEST_STATUS_MAP = {
+    1: "pending",
+    2: "approved",
+    3: "declined",
+    4: "failed",
+    5: "completed",
+}
+
+MEDIA_STATUS_MAP = {
+    1: "unknown",
+    2: "pending",
+    3: "processing",
+    4: "partially_available",
+    5: "available",
+    6: "blacklisted",
+}
+
+
+class SeerrClient(BaseHTTPClient):
+    """Async Seerr REST API v1 client."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: float = 20.0,
+        verify_ssl: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            "seerr",
+            base_url,
+            headers={"X-Api-Key": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            transport=transport,
+        )
+
+    async def get_status(self) -> dict[str, Any]:
+        status = await self.get_json("/api/v1/status")
+        counts = await self.get_json("/api/v1/request/count")
+        issue_counts = await self.get_json("/api/v1/issue/count")
+        return {
+            "version": status.get("version"),
+            "commit_tag": status.get("commitTag"),
+            "update_available": status.get("updateAvailable"),
+            "requests": {
+                "total": counts.get("total", 0),
+                "pending": counts.get("pending", 0),
+                "approved": counts.get("approved", 0),
+                "processing": counts.get("processing", 0),
+                "available": counts.get("available", 0),
+                "declined": counts.get("declined", 0),
+            },
+            "issues": {
+                "total": issue_counts.get("total", 0),
+                "open": issue_counts.get("open", 0),
+                "closed": issue_counts.get("closed", 0),
+            },
+        }
+
+    async def list_requests(
+        self, *, filter_status: str = "all", take: int = 25, skip: int = 0
+    ) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/v1/request",
+            params={
+                "filter": filter_status,
+                "take": take,
+                "skip": skip,
+                "sort": "added",
+            },
+        )
+        results = []
+        for req in data.get("results", []):
+            media = req.get("media") or {}
+            requested_by = req.get("requestedBy") or {}
+            results.append(
+                {
+                    "id": req.get("id"),
+                    "type": req.get("type"),
+                    "status": REQUEST_STATUS_MAP.get(req.get("status"), req.get("status")),
+                    "media_status": MEDIA_STATUS_MAP.get(
+                        media.get("status"), media.get("status")
+                    ),
+                    "tmdb_id": media.get("tmdbId"),
+                    "tvdb_id": media.get("tvdbId"),
+                    "is_4k": req.get("is4k", False),
+                    "requested_by": requested_by.get("displayName")
+                    or requested_by.get("plexUsername")
+                    or requested_by.get("email"),
+                    "created_at": req.get("createdAt"),
+                }
+            )
+        page_info = data.get("pageInfo") or {}
+        return {
+            "total": page_info.get("results", len(results)),
+            "filter": filter_status,
+            "requests": results,
+        }
+
+    async def list_issues(self, *, filter_status: str = "open", take: int = 25) -> dict[str, Any]:
+        data = await self.get_json(
+            "/api/v1/issue",
+            params={"filter": filter_status, "take": take, "sort": "added"},
+        )
+        results = []
+        for issue in data.get("results", []):
+            media = issue.get("media") or {}
+            created_by = issue.get("createdBy") or {}
+            results.append(
+                {
+                    "id": issue.get("id"),
+                    "issue_type": issue.get("issueType"),
+                    "status": "open" if issue.get("status") == 1 else "resolved",
+                    "media_type": media.get("mediaType"),
+                    "tmdb_id": media.get("tmdbId"),
+                    "reported_by": created_by.get("displayName")
+                    or created_by.get("plexUsername"),
+                    "created_at": issue.get("createdAt"),
+                }
+            )
+        page_info = data.get("pageInfo") or {}
+        return {
+            "total": page_info.get("results", len(results)),
+            "filter": filter_status,
+            "issues": results,
+        }
+
+    async def search(self, query: str, page: int = 1, limit: int = 10) -> list[dict[str, Any]]:
+        data = await self.get_json("/api/v1/search", params={"query": query, "page": page})
+        items = data.get("results", [])
+        out: list[dict[str, Any]] = []
+        for item in items[:limit]:
+            media_info = item.get("mediaInfo") or {}
+            out.append(
+                {
+                    "media_type": item.get("mediaType"),
+                    "tmdb_id": item.get("id"),
+                    "title": item.get("title") or item.get("name"),
+                    "release_date": item.get("releaseDate") or item.get("firstAirDate"),
+                    "library_status": MEDIA_STATUS_MAP.get(
+                        media_info.get("status"), "not_in_library"
+                    ),
+                    "overview": (item.get("overview") or "")[:200],
+                }
+            )
+        return out
+
+    async def approve_request(self, request_id: int) -> dict[str, Any]:
+        res = await self.post_json(f"/api/v1/request/{request_id}/approve")
+        return {
+            "request_id": request_id,
+            "status": REQUEST_STATUS_MAP.get(res.get("status"), "approved"),
+        }
+
+    async def create_request(
+        self,
+        *,
+        media_type: str,
+        media_id: int,
+        is_4k: bool = False,
+        seasons: list[int] | str | None = None,
+    ) -> dict[str, Any]:
+        mtype = media_type.strip().lower()
+        if mtype not in ("movie", "tv"):
+            raise ValueError("media_type must be 'movie' or 'tv'.")
+        payload: dict[str, Any] = {
+            "mediaType": mtype,
+            "mediaId": media_id,
+            "is4k": is_4k,
+        }
+        if mtype == "tv":
+            payload["seasons"] = seasons if seasons is not None else "all"
+        res = await self.post_json("/api/v1/request", json_body=payload)
+        return {
+            "request_id": res.get("id"),
+            "media_type": res.get("type", mtype),
+            "tmdb_id": media_id,
+            "status": REQUEST_STATUS_MAP.get(res.get("status"), res.get("status")),
+            "is_4k": res.get("is4k", is_4k),
+        }

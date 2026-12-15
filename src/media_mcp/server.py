@@ -21,12 +21,15 @@ from starlette.types import ASGIApp
 from media_mcp.auth import MCPAuthAndHealthASGI
 from media_mcp.clients import (
     BazarrClient,
+    ImmichClient,
     PlexClient,
     ProwlarrClient,
     QBittorrentClient,
     RadarrClient,
+    SeerrClient,
     ServiceNotConfiguredError,
     SonarrClient,
+    TautulliClient,
 )
 from media_mcp.config import Settings
 
@@ -84,6 +87,21 @@ class ServiceRegistry:
             if settings.plex_enabled
             else None
         )
+        self.seerr: SeerrClient | None = (
+            SeerrClient(settings.seerr_url, settings.seerr_api_key, **common)
+            if settings.seerr_enabled
+            else None
+        )
+        self.tautulli: TautulliClient | None = (
+            TautulliClient(settings.tautulli_url, settings.tautulli_api_key, **common)
+            if settings.tautulli_enabled
+            else None
+        )
+        self.immich: ImmichClient | None = (
+            ImmichClient(settings.immich_url, settings.immich_api_key, **common)
+            if settings.immich_enabled
+            else None
+        )
 
     def require_write(self, action_name: str) -> None:
         if self.settings.read_only_mode:
@@ -133,6 +151,27 @@ class ServiceRegistry:
             )
         return self.plex
 
+    def require_seerr(self) -> SeerrClient:
+        if self.seerr is None:
+            raise ServiceNotConfiguredError(
+                "Seerr is not configured (set SEERR_URL and SEERR_API_KEY in .env)."
+            )
+        return self.seerr
+
+    def require_tautulli(self) -> TautulliClient:
+        if self.tautulli is None:
+            raise ServiceNotConfiguredError(
+                "Tautulli is not configured (set TAUTULLI_URL and TAUTULLI_API_KEY in .env)."
+            )
+        return self.tautulli
+
+    def require_immich(self) -> ImmichClient:
+        if self.immich is None:
+            raise ServiceNotConfiguredError(
+                "Immich is not configured (set IMMICH_URL and IMMICH_API_KEY in .env)."
+            )
+        return self.immich
+
 
 def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = None) -> FastMCP:
     """Create and configure the FastMCP instance with all read + safe-write tools."""
@@ -142,9 +181,9 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         "name": "media-server-mcp",
         "instructions": (
             "Media server management MCP for OpenMediaVault (Radarr, Sonarr, Prowlarr, "
-            "Bazarr, qBittorrent, Plex). Supports read diagnostics and safe non-destructive "
-            "actions only. Before adding a movie or series, always check available quality "
-            "profiles and root folders first."
+            "Bazarr, qBittorrent, Plex, Seerr, Tautulli, Immich). Supports read diagnostics "
+            "and safe non-destructive actions only. Before adding a movie or series, always "
+            "check available quality profiles and root folders first."
         ),
         "host": settings.mcp_host,
         "port": settings.mcp_port,
@@ -196,6 +235,12 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
             tasks.append(_probe("qbittorrent", reg.qbit.get_status()))
         if reg.plex:
             tasks.append(_probe("plex", reg.plex.get_status()))
+        if reg.seerr:
+            tasks.append(_probe("seerr", reg.seerr.get_status()))
+        if reg.tautulli:
+            tasks.append(_probe("tautulli", reg.tautulli.get_status()))
+        if reg.immich:
+            tasks.append(_probe("immich", reg.immich.get_status()))
 
         results = dict(await asyncio.gather(*tasks)) if tasks else {}
         return {
@@ -512,6 +557,129 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         """Trigger a Plex library refresh/scan for the given section_id (find IDs via plex_libraries)."""
         reg.require_write("plex_scan_library")
         return await reg.require_plex().scan_library(section_id=section_id)
+
+    # ==========================================================================
+    # SEERR (Seerr / Jellyseerr / Overseerr)
+    # ==========================================================================
+
+    @mcp.tool()
+    async def seerr_status() -> dict[str, Any]:
+        """Get Seerr version, update flag, and request/issue counts."""
+        return await reg.require_seerr().get_status()
+
+    @mcp.tool()
+    async def seerr_requests(
+        filter_status: str = "all", take: int = 25, skip: int = 0
+    ) -> dict[str, Any]:
+        """List Seerr media requests (filter_status: all, pending, approved, processing, available, unavailable, failed)."""
+        return await reg.require_seerr().list_requests(
+            filter_status=filter_status, take=take, skip=skip
+        )
+
+    @mcp.tool()
+    async def seerr_issues(filter_status: str = "open", take: int = 25) -> dict[str, Any]:
+        """List media issues reported by users in Seerr (filter_status: open, resolved, all)."""
+        return await reg.require_seerr().list_issues(filter_status=filter_status, take=take)
+
+    @mcp.tool()
+    async def seerr_search(query: str, page: int = 1, limit: int = 10) -> list[dict[str, Any]]:
+        """Search movies and TV shows via Seerr and check whether they are already in the library."""
+        return await reg.require_seerr().search(query=query, page=page, limit=limit)
+
+    @mcp.tool()
+    async def seerr_approve_request(request_id: int) -> dict[str, Any]:
+        """Approve a pending Seerr media request by request_id (non-destructive)."""
+        reg.require_write("seerr_approve_request")
+        return await reg.require_seerr().approve_request(request_id=request_id)
+
+    @mcp.tool()
+    async def seerr_create_request(
+        media_type: str,
+        media_id: int,
+        is_4k: bool = False,
+        seasons: list[int] | str | None = None,
+    ) -> dict[str, Any]:
+        """Submit a new movie or TV request in Seerr (media_type: 'movie' or 'tv', media_id: TMDB ID)."""
+        reg.require_write("seerr_create_request")
+        return await reg.require_seerr().create_request(
+            media_type=media_type, media_id=media_id, is_4k=is_4k, seasons=seasons
+        )
+
+    # ==========================================================================
+    # TAUTULLI (Read-only Plex analytics & watch history)
+    # ==========================================================================
+
+    @mcp.tool()
+    async def tautulli_status() -> dict[str, Any]:
+        """Get Tautulli version, active stream breakdown, and LAN/WAN bandwidth."""
+        return await reg.require_tautulli().get_status()
+
+    @mcp.tool()
+    async def tautulli_history(
+        length: int = 25,
+        user: str | None = None,
+        media_type: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, Any]:
+        """Get recent Plex watch history from Tautulli (filterable by user, media_type, or title search)."""
+        return await reg.require_tautulli().get_history(
+            length=length, user=user, media_type=media_type, search=search
+        )
+
+    @mcp.tool()
+    async def tautulli_home_stats(
+        time_range: int = 30, stats_count: int = 10
+    ) -> list[dict[str, Any]]:
+        """Get Tautulli home statistics (top watched movies/shows, top users, top platforms) over time_range days."""
+        return await reg.require_tautulli().get_home_stats(
+            time_range=time_range, stats_count=stats_count
+        )
+
+    @mcp.tool()
+    async def tautulli_libraries() -> list[dict[str, Any]]:
+        """List all Plex libraries tracked by Tautulli with item counts and section_ids."""
+        return await reg.require_tautulli().get_libraries()
+
+    @mcp.tool()
+    async def tautulli_library_media_info(
+        section_id: str,
+        length: int = 50,
+        order_column: str = "file_size",
+        order_dir: str = "desc",
+        search: str | None = None,
+    ) -> dict[str, Any]:
+        """List library items with file_size_gb, play_count, and last_played (ideal for identifying large unwatched media)."""
+        return await reg.require_tautulli().get_library_media_info(
+            section_id=section_id,
+            length=length,
+            order_column=order_column,
+            order_dir=order_dir,
+            search=search,
+        )
+
+    # ==========================================================================
+    # IMMICH (Read-only photo/video server diagnostics, stats, and jobs)
+    # ==========================================================================
+
+    @mcp.tool()
+    async def immich_status() -> dict[str, Any]:
+        """Get Immich server version, latest available release, and storage usage summary."""
+        return await reg.require_immich().get_status()
+
+    @mcp.tool()
+    async def immich_statistics() -> dict[str, Any]:
+        """Get Immich photo/video counts and per-user storage usage in GB (requires admin API key)."""
+        return await reg.require_immich().get_statistics()
+
+    @mcp.tool()
+    async def immich_jobs() -> dict[str, Any]:
+        """Inspect Immich background job queues (ML, face detection, thumbnails, transcoding)."""
+        return await reg.require_immich().get_jobs()
+
+    @mcp.tool()
+    async def immich_albums(limit: int = 30) -> list[dict[str, Any]]:
+        """List Immich albums with asset counts and shared status (read-only)."""
+        return await reg.require_immich().list_albums(limit=limit)
 
     return mcp
 
