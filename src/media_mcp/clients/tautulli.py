@@ -60,6 +60,28 @@ class TautulliClient(BaseHTTPClient):
             "wan_bandwidth_kbps": int(activity.get("wan_bandwidth") or 0),
         }
 
+    async def get_active_sessions(self) -> list[dict[str, Any]]:
+        """Return currently active live Plex playback sessions from Tautulli get_activity."""
+        activity = await self._cmd("get_activity") or {}
+        sessions: list[dict[str, Any]] = []
+        for s in activity.get("sessions") or []:
+            sessions.append(
+                {
+                    "session_key": str(s.get("session_key") or s.get("session_id") or ""),
+                    "user": str(s.get("friendly_name") or s.get("user") or "?"),
+                    "title": str(s.get("full_title") or s.get("title") or "?"),
+                    "media_type": str(s.get("media_type") or ""),
+                    "player": str(s.get("player") or "?"),
+                    "platform": str(s.get("platform") or ""),
+                    "state": str(s.get("state") or ""),
+                    "transcode_decision": str(s.get("transcode_decision") or ""),
+                    "ip_address": str(s.get("ip_address") or s.get("ip_address_public") or ""),
+                    "progress_percent": s.get("progress_percent"),
+                    "video_resolution": str(s.get("stream_video_full_resolution") or s.get("video_full_resolution") or ""),
+                }
+            )
+        return sessions
+
     async def get_history(
         self,
         *,

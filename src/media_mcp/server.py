@@ -384,6 +384,12 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_sonarr().get_rules()
 
     @mcp.tool()
+    async def sonarr_ensure_3d_block() -> dict[str, Any]:
+        """Idempotently add a 3D Release Title Custom Format (-10000) across all Sonarr quality profiles."""
+        reg.require_write("sonarr_ensure_3d_block")
+        return await reg.require_sonarr().ensure_3d_block_custom_format(score=-10000)
+
+    @mcp.tool()
     async def sonarr_library(
         query: str | None = None,
         monitored_only: bool = False,
@@ -748,6 +754,11 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
     async def tautulli_status() -> dict[str, Any]:
         """Get Tautulli version, active stream breakdown, and LAN/WAN bandwidth."""
         return await reg.require_tautulli().get_status()
+
+    @mcp.tool()
+    async def tautulli_active_sessions() -> list[dict[str, Any]]:
+        """Return currently playing live Plex sessions from Tautulli get_activity (read-only)."""
+        return await reg.require_tautulli().get_active_sessions()
 
     @mcp.tool()
     async def tautulli_history(

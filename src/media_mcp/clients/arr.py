@@ -714,6 +714,68 @@ class SonarrClient(BaseHTTPClient):
             ],
         }
 
+    async def ensure_3d_block_custom_format(self, score: int = -10000) -> dict[str, Any]:
+        """Idempotently create a '3D' Custom Format in Sonarr and apply score=-10000 to all quality profiles."""
+        regex = r"\b(3D|Half-?SBS|HSBS|Half-?OU|HOU|MVC|Full-?SBS|Full-?OU)\b"
+        cfs = await self.get_json("/api/v3/customformat")
+        existing = next(
+            (cf for cf in (cfs if isinstance(cfs, list) else []) if "3d" in str(cf.get("name") or "").lower()),
+            None,
+        )
+        created = False
+        if existing is None:
+            existing = await self.post_json(
+                "/api/v3/customformat",
+                json_body={
+                    "name": "3D",
+                    "includeCustomFormatWhenRenaming": False,
+                    "specifications": [
+                        {
+                            "name": "3D",
+                            "implementation": "ReleaseTitleSpecification",
+                            "implementationName": "Release Title",
+                            "infoLink": "",
+                            "negate": False,
+                            "required": False,
+                            "fields": [{"name": "value", "value": regex}],
+                        }
+                    ],
+                },
+            )
+            created = True
+
+        cf_id = int(existing["id"])
+        cf_name = str(existing["name"])
+        profiles = await self.get_json("/api/v3/qualityprofile")
+        updated_profiles: list[str] = []
+
+        for p in profiles if isinstance(profiles, list) else []:
+            items = list(p.get("formatItems") or [])
+            found = False
+            changed = False
+            for fi in items:
+                if int(fi.get("format") or 0) == cf_id:
+                    found = True
+                    if int(fi.get("score") or 0) != score:
+                        fi["score"] = score
+                        changed = True
+            if not found:
+                items.append({"format": cf_id, "name": cf_name, "score": score})
+                changed = True
+            if changed:
+                p["formatItems"] = items
+                resp = await self._client.put(f"/api/v3/qualityprofile/{p['id']}", json=p)
+                self._raise_for_response(resp, f"/api/v3/qualityprofile/{p['id']}")
+                updated_profiles.append(str(p.get("name")))
+
+        return {
+            "custom_format_id": cf_id,
+            "custom_format_name": cf_name,
+            "created": created,
+            "score": score,
+            "updated_profiles": updated_profiles,
+        }
+
     async def delete_series(
         self,
         *,
