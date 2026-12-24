@@ -282,6 +282,11 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_radarr().get_profiles_and_roots()
 
     @mcp.tool()
+    async def radarr_get_rules() -> dict[str, Any]:
+        """Inspect Radarr media management, custom formats, and quality profile scores (read-only)."""
+        return await reg.require_radarr().get_rules()
+
+    @mcp.tool()
     async def radarr_library(
         query: str | None = None,
         monitored_only: bool = False,
@@ -372,6 +377,11 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
     async def sonarr_get_profiles_and_roots() -> dict[str, Any]:
         """List Sonarr quality profiles and root folders (call before sonarr_add_series)."""
         return await reg.require_sonarr().get_profiles_and_roots()
+
+    @mcp.tool()
+    async def sonarr_get_rules() -> dict[str, Any]:
+        """Inspect Sonarr media management, custom formats, quality profiles, and release profiles (read-only)."""
+        return await reg.require_sonarr().get_rules()
 
     @mcp.tool()
     async def sonarr_library(

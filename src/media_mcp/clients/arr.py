@@ -268,6 +268,62 @@ class RadarrClient(BaseHTTPClient):
             "status": res.get("status"),
         }
 
+    async def get_rules(self) -> dict[str, Any]:
+        """Read-only snapshot of Radarr media management, custom formats, and quality profile scores."""
+        mm = await self.get_json("/api/v3/config/mediamanagement")
+        cfs = await self.get_json("/api/v3/customformat")
+        profiles = await self.get_json("/api/v3/qualityprofile")
+        return {
+            "media_management": {
+                "propers_and_repacks": mm.get("propersAndRepacks"),
+                "download_propers_and_repacks": mm.get("downloadPropersAndRepacks"),
+                "auto_unmonitor_previously_downloaded": mm.get("autoUnmonitorPreviouslyDownloadedMovies"),
+                "delete_empty_folders": mm.get("deleteEmptyFolders"),
+                "skip_free_space_check": mm.get("skipFreeSpaceCheckWhenImporting"),
+                "minimum_free_space_mb": mm.get("minimumFreeSpaceWhenImporting"),
+            },
+            "custom_formats": [
+                {
+                    "id": cf.get("id"),
+                    "name": cf.get("name"),
+                    "include_when_renaming": cf.get("includeCustomFormatWhenRenaming"),
+                    "specifications": [
+                        {
+                            "name": s.get("name"),
+                            "implementation": s.get("implementation"),
+                            "negate": s.get("negate"),
+                            "required": s.get("required"),
+                            "fields": {
+                                f.get("name"): f.get("value")
+                                for f in (s.get("fields") or [])
+                                if f.get("name") in ("value", "exceptLanguage")
+                            },
+                        }
+                        for s in (cf.get("specifications") or [])
+                    ],
+                }
+                for cf in (cfs if isinstance(cfs, list) else [])
+            ],
+            "quality_profiles": [
+                {
+                    "id": p.get("id"),
+                    "name": p.get("name"),
+                    "upgrade_allowed": p.get("upgradeAllowed"),
+                    "cutoff": p.get("cutoff"),
+                    "min_format_score": p.get("minFormatScore"),
+                    "cutoff_format_score": p.get("cutoffFormatScore"),
+                    "min_upgrade_format_score": p.get("minUpgradeFormatScore"),
+                    "language": (p.get("language") or {}).get("name") if isinstance(p.get("language"), dict) else p.get("language"),
+                    "format_scores": [
+                        {"name": fi.get("name"), "score": fi.get("score")}
+                        for fi in (p.get("formatItems") or [])
+                        if fi.get("score") != 0
+                    ],
+                }
+                for p in (profiles if isinstance(profiles, list) else [])
+            ],
+        }
+
     async def delete_movie(
         self,
         *,
@@ -587,6 +643,75 @@ class SonarrClient(BaseHTTPClient):
             "command_id": res.get("id"),
             "name": res.get("name"),
             "status": res.get("status"),
+        }
+
+    async def get_rules(self) -> dict[str, Any]:
+        """Read-only snapshot of Sonarr media management, custom formats, quality profiles, and release profiles."""
+        mm = await self.get_json("/api/v3/config/mediamanagement")
+        cfs = await self.get_json("/api/v3/customformat")
+        profiles = await self.get_json("/api/v3/qualityprofile")
+        try:
+            rel_profiles = await self.get_json("/api/v3/releaseprofile")
+        except Exception:  # noqa: BLE001
+            rel_profiles = []
+        return {
+            "media_management": {
+                "propers_and_repacks": mm.get("propersAndRepacks"),
+                "download_propers_and_repacks": mm.get("downloadPropersAndRepacks"),
+                "auto_unmonitor_previously_downloaded": mm.get("autoUnmonitorPreviouslyDownloadedEpisodes"),
+                "delete_empty_folders": mm.get("deleteEmptyFolders"),
+                "skip_free_space_check": mm.get("skipFreeSpaceCheckWhenImporting"),
+                "minimum_free_space_mb": mm.get("minimumFreeSpaceWhenImporting"),
+            },
+            "custom_formats": [
+                {
+                    "id": cf.get("id"),
+                    "name": cf.get("name"),
+                    "include_when_renaming": cf.get("includeCustomFormatWhenRenaming"),
+                    "specifications": [
+                        {
+                            "name": s.get("name"),
+                            "implementation": s.get("implementation"),
+                            "negate": s.get("negate"),
+                            "required": s.get("required"),
+                            "fields": {
+                                f.get("name"): f.get("value")
+                                for f in (s.get("fields") or [])
+                                if f.get("name") in ("value", "exceptLanguage")
+                            },
+                        }
+                        for s in (cf.get("specifications") or [])
+                    ],
+                }
+                for cf in (cfs if isinstance(cfs, list) else [])
+            ],
+            "quality_profiles": [
+                {
+                    "id": p.get("id"),
+                    "name": p.get("name"),
+                    "upgrade_allowed": p.get("upgradeAllowed"),
+                    "cutoff": p.get("cutoff"),
+                    "min_format_score": p.get("minFormatScore"),
+                    "cutoff_format_score": p.get("cutoffFormatScore"),
+                    "min_upgrade_format_score": p.get("minUpgradeFormatScore"),
+                    "format_scores": [
+                        {"name": fi.get("name"), "score": fi.get("score")}
+                        for fi in (p.get("formatItems") or [])
+                        if fi.get("score") != 0
+                    ],
+                }
+                for p in (profiles if isinstance(profiles, list) else [])
+            ],
+            "release_profiles": [
+                {
+                    "id": rp.get("id"),
+                    "name": rp.get("name"),
+                    "enabled": rp.get("enabled"),
+                    "required": rp.get("required"),
+                    "ignored": rp.get("ignored"),
+                }
+                for rp in (rel_profiles if isinstance(rel_profiles, list) else [])
+            ],
         }
 
     async def delete_series(
