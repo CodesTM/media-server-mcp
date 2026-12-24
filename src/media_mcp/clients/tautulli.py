@@ -129,15 +129,23 @@ class TautulliClient(BaseHTTPClient):
         ) or []
         out: list[dict[str, Any]] = []
         for block in stats if isinstance(stats, list) else []:
+            stat_id = str(block.get("stat_id") or "")
             rows = []
             for r in block.get("rows", [])[:stats_count]:
+                if stat_id == "top_users":
+                    label = r.get("friendly_name") or r.get("user") or r.get("title")
+                elif stat_id == "top_platforms":
+                    label = r.get("platform") or r.get("title")
+                else:
+                    label = r.get("title") or r.get("friendly_name") or r.get("platform")
                 rows.append(
                     {
-                        "title": r.get("title") or r.get("friendly_name") or r.get("platform"),
+                        "title": label,
                         "year": r.get("year"),
                         "total_plays": r.get("total_plays"),
                         "total_duration_min": round((r.get("total_duration") or 0) / 60, 1),
                         "users_watched": r.get("users_watched"),
+                        "last_watched": r.get("title") if stat_id == "top_users" else None,
                     }
                 )
             out.append(
