@@ -339,6 +339,19 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         return await reg.require_radarr().rescan_all()
 
     @mcp.tool()
+    async def radarr_blocked_imports() -> list[dict[str, Any]]:
+        """List completed Radarr downloads stuck on importBlocked / importPending."""
+        return await reg.require_radarr().list_blocked_imports()
+
+    @mcp.tool()
+    async def radarr_manual_import(download_id: str, movie_id: int) -> dict[str, Any]:
+        """Trigger Radarr ManualImport for a stuck download_id bound to movie_id."""
+        reg.require_write("radarr_manual_import")
+        return await reg.require_radarr().execute_manual_import(
+            download_id=download_id, movie_id=movie_id
+        )
+
+    @mcp.tool()
     async def radarr_delete_movie(
         movie_id: int,
         confirm_title: str,
@@ -441,6 +454,19 @@ def create_mcp_server(settings: Settings, registry: ServiceRegistry | None = Non
         """Force Sonarr to rescan all series on disk (RefreshSeries)."""
         reg.require_write("sonarr_rescan_all")
         return await reg.require_sonarr().rescan_all()
+
+    @mcp.tool()
+    async def sonarr_blocked_imports() -> list[dict[str, Any]]:
+        """List completed Sonarr downloads stuck on importBlocked / importPending."""
+        return await reg.require_sonarr().list_blocked_imports()
+
+    @mcp.tool()
+    async def sonarr_manual_import(download_id: str, series_id: int) -> dict[str, Any]:
+        """Trigger Sonarr ManualImport for a stuck download_id bound to series_id."""
+        reg.require_write("sonarr_manual_import")
+        return await reg.require_sonarr().execute_manual_import(
+            download_id=download_id, series_id=series_id
+        )
 
     @mcp.tool()
     async def sonarr_delete_series(

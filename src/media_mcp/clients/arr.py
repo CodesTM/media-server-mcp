@@ -355,6 +355,82 @@ class RadarrClient(BaseHTTPClient):
             "freed_estimate_gb": size_gb if delete_files else 0.0,
         }
 
+    async def list_blocked_imports(self) -> list[dict[str, Any]]:
+        """List completed Radarr queue items stuck on importBlocked / importPending."""
+        data = await self.get_json(
+            "/api/v3/queue",
+            params={"page": 1, "pageSize": 50, "includeMovie": "true"},
+        )
+        out: list[dict[str, Any]] = []
+        for item in data.get("records", []):
+            tds = str(item.get("trackedDownloadState") or "")
+            if tds not in ("importBlocked", "importPending", "importFailed"):
+                continue
+            dl_id = str(item.get("downloadId") or "").strip()
+            movie = item.get("movie") or {}
+            msgs = [
+                m
+                for sm in (item.get("statusMessages") or [])
+                for m in (sm.get("messages") or [])
+            ]
+            out.append(
+                {
+                    "queue_id": item.get("id"),
+                    "download_id": dl_id,
+                    "movie_id": item.get("movieId") or movie.get("id"),
+                    "title": movie.get("title") or item.get("title"),
+                    "release_title": item.get("title"),
+                    "state": tds,
+                    "size_gb": bytes_to_gb(item.get("size")),
+                    "messages": msgs[:3],
+                }
+            )
+        return out
+
+    async def execute_manual_import(self, download_id: str, movie_id: int) -> dict[str, Any]:
+        """Execute Radarr ManualImport for a stuck downloadId bound to movie_id."""
+        candidates = await self.get_json(
+            "/api/v3/manualimport",
+            params={"downloadId": download_id.strip(), "filterExistingFiles": "true"},
+        )
+        items = candidates if isinstance(candidates, list) else []
+        if not items:
+            raise ServiceAPIError(
+                "radarr", f"No importable files found for downloadId '{download_id}'."
+            )
+        files_payload = []
+        for f in items:
+            path = f.get("path")
+            if not path:
+                continue
+            files_payload.append(
+                {
+                    "path": path,
+                    "folderName": f.get("folderName") or "",
+                    "movieId": int(movie_id),
+                    "quality": f.get("quality"),
+                    "languages": f.get("languages") or [],
+                    "releaseGroup": f.get("releaseGroup") or "",
+                    "downloadId": download_id.strip(),
+                }
+            )
+        if not files_payload:
+            raise ServiceAPIError("radarr", "Manual import candidates had no valid file paths.")
+        res = await self.post_json(
+            "/api/v3/command",
+            json_body={
+                "name": "ManualImport",
+                "files": files_payload,
+                "importMode": "auto",
+            },
+        )
+        return {
+            "command_id": res.get("id"),
+            "status": res.get("status"),
+            "movie_id": int(movie_id),
+            "files_count": len(files_payload),
+        }
+
 
 class SonarrClient(BaseHTTPClient):
     """Sonarr API v3 client (read + safe add/search only)."""
@@ -806,6 +882,91 @@ class SonarrClient(BaseHTTPClient):
             "title": actual_title,
             "delete_files": delete_files,
             "freed_estimate_gb": size_gb if delete_files else 0.0,
+        }
+
+    async def list_blocked_imports(self) -> list[dict[str, Any]]:
+        """List completed Sonarr queue items stuck on importBlocked / importPending."""
+        data = await self.get_json(
+            "/api/v3/queue",
+            params={"page": 1, "pageSize": 50, "includeSeries": "true", "includeEpisode": "true"},
+        )
+        out: list[dict[str, Any]] = []
+        seen_dl: set[str] = set()
+        for item in data.get("records", []):
+            tds = str(item.get("trackedDownloadState") or "")
+            if tds not in ("importBlocked", "importPending", "importFailed"):
+                continue
+            dl_id = str(item.get("downloadId") or "").strip()
+            if dl_id and dl_id in seen_dl:
+                continue
+            if dl_id:
+                seen_dl.add(dl_id)
+            series = item.get("series") or {}
+            msgs = [
+                m
+                for sm in (item.get("statusMessages") or [])
+                for m in (sm.get("messages") or [])
+            ]
+            out.append(
+                {
+                    "queue_id": item.get("id"),
+                    "download_id": dl_id,
+                    "series_id": item.get("seriesId") or series.get("id"),
+                    "title": series.get("title") or item.get("title"),
+                    "release_title": item.get("title"),
+                    "state": tds,
+                    "size_gb": bytes_to_gb(item.get("size")),
+                    "messages": msgs[:3],
+                }
+            )
+        return out
+
+    async def execute_manual_import(self, download_id: str, series_id: int) -> dict[str, Any]:
+        """Execute Sonarr ManualImport for a stuck downloadId bound to series_id."""
+        candidates = await self.get_json(
+            "/api/v3/manualimport",
+            params={"downloadId": download_id.strip(), "filterExistingFiles": "true"},
+        )
+        items = candidates if isinstance(candidates, list) else []
+        if not items:
+            raise ServiceAPIError(
+                "sonarr", f"No importable files found for downloadId '{download_id}'."
+            )
+        files_payload = []
+        for f in items:
+            path = f.get("path")
+            ep_ids = [int(ep["id"]) for ep in (f.get("episodes") or []) if ep.get("id") is not None]
+            if not path or not ep_ids:
+                continue
+            files_payload.append(
+                {
+                    "path": path,
+                    "folderName": f.get("folderName") or "",
+                    "seriesId": int(series_id),
+                    "episodeIds": ep_ids,
+                    "quality": f.get("quality"),
+                    "languages": f.get("languages") or [],
+                    "releaseGroup": f.get("releaseGroup") or "",
+                    "downloadId": download_id.strip(),
+                }
+            )
+        if not files_payload:
+            raise ServiceAPIError(
+                "sonarr", "Manual import candidates had no matched episodes/paths."
+            )
+        res = await self.post_json(
+            "/api/v3/command",
+            json_body={
+                "name": "ManualImport",
+                "files": files_payload,
+                "importMode": "auto",
+            },
+        )
+        return {
+            "command_id": res.get("id"),
+            "status": res.get("status"),
+            "series_id": int(series_id),
+            "files_count": len(files_payload),
         }
 
 
