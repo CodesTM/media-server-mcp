@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import quote
 
@@ -141,16 +142,42 @@ class SeerrClient(BaseHTTPClient):
 
     async def search(self, query: str, page: int = 1, limit: int = 10) -> list[dict[str, Any]]:
         encoded_query = quote(query.strip(), safe="")
-        data = await self.get_json(f"/api/v1/search?query={encoded_query}&page={int(page)}")
+        base_path = f"/api/v1/search?query={encoded_query}&page={int(page)}"
+
+        async def _safe_hu() -> dict[str, Any]:
+            try:
+                return await self.get_json(f"{base_path}&language=hu")
+            except Exception:  # noqa: BLE001
+                return {}
+
+        data, hu_data = await asyncio.gather(
+            self.get_json(base_path),
+            _safe_hu(),
+        )
+        hu_titles: dict[tuple[str, int], str] = {}
+        for h_item in (hu_data.get("results") if isinstance(hu_data, dict) else []) or []:
+            ht_type = str(h_item.get("mediaType") or "")
+            ht_id = h_item.get("id")
+            ht_name = str(h_item.get("title") or h_item.get("name") or "").strip()
+            if ht_type and ht_id is not None and ht_name:
+                hu_titles[(ht_type, int(ht_id))] = ht_name
+
         items = data.get("results", [])
         out: list[dict[str, Any]] = []
         for item in items[:limit]:
             media_info = item.get("mediaInfo") or {}
+            mtype = str(item.get("mediaType") or "")
+            tid = item.get("id")
+            title_en = str(item.get("title") or item.get("name") or "")
+            title_hu = hu_titles.get((mtype, int(tid))) if tid is not None else None
+            if title_hu and title_hu.strip().lower() == title_en.strip().lower():
+                title_hu = None
             out.append(
                 {
-                    "media_type": item.get("mediaType"),
-                    "tmdb_id": item.get("id"),
-                    "title": item.get("title") or item.get("name"),
+                    "media_type": mtype,
+                    "tmdb_id": tid,
+                    "title": title_en,
+                    "title_hu": title_hu,
                     "release_date": item.get("releaseDate") or item.get("firstAirDate"),
                     "library_status": MEDIA_STATUS_MAP.get(
                         media_info.get("status"), "not_in_library"
